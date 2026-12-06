@@ -44,5 +44,12 @@ switch ($a) {
         $age = opb_dry_age($job);
         out(true, '', ['modes' => $r, 'go_ready' => $age !== null && $age <= opb_window() && !opb_any_running($job)]);
     }
+    case 'history': {   // History tab: the last runs of one job from its .hist file (read only)
+        if (!opb_status_cfg()) out(false, 'no status settings');
+        $id = (string)($_POST['id'] ?? '');
+        if (!opb_valid_id($id)) out(false, 'unknown job');
+        $r = opb_run($id);
+        out(true, '', ['runs' => array_reverse(opb_hist($id, 100)), 'spark' => (string)($r['spark'] ?? '')]);
+    }
 }
 out(false, 'unknown action');

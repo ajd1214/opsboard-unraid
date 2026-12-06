@@ -125,3 +125,164 @@ function opb_ago($iso) {
     if ($s < 172800) return intdiv($s, 3600) . ' h ago';
     return intdiv($s, 86400) . ' days ago';
 }
+
+// ---- Status tab (optional): run records written on the server by its own wrapper script.
+// Settings: "status": {"dir": "...", "fills": [...], "pins": [...], ...} (see the README). In that folder:
+//   _catalog.json  {"jobs": [{"id","folder","name","group","schedule","desc"}]}   every job the tab lists
+//   <id>.json      the latest run: state, started, finished, rc, duration, level, summary, metrics, spark
+//   <id>.hist      one tab-separated line per finished run: finished rc duration level summary metrics-json
+// Reading these never runs anything.
+function opb_status_cfg() { $s = opb_cfg()['status'] ?? null; return is_array($s) && !empty($s['dir']) ? $s : null; }
+function opb_sdir()       { return rtrim((string)(opb_status_cfg()['dir'] ?? ''), '/'); }
+function opb_valid_id($id){ return is_string($id) && preg_match('/^[a-z0-9][a-z0-9-]{0,79}$/', $id); }
+function opb_json($f)     { $j = @json_decode((string)@file_get_contents($f), true); return is_array($j) ? $j : null; }
+function opb_catalog()    { $c = opb_json(opb_sdir() . '/_catalog.json'); return $c['jobs'] ?? []; }
+function opb_run($id)     { return opb_valid_id($id) ? opb_json(opb_sdir() . "/$id.json") : null; }
+
+// Last N history lines of a job, oldest first: [finished, rc, duration, level, summary, metrics]
+function opb_hist($id, $n = 30) {
+    if (!opb_valid_id($id)) return [];
+    $f = opb_sdir() . "/$id.hist";
+    if (!is_file($f)) return [];
+    $lines = array_slice(@file($f, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) ?: [], -$n);
+    $out = [];
+    foreach ($lines as $l) {
+        $p = explode("\t", $l);
+        if (count($p) < 6) continue;
+        $out[] = ['at' => (int)$p[0], 'rc' => (int)$p[1], 'dur' => (int)$p[2], 'level' => $p[3], 'summary' => $p[4],
+                  'metrics' => json_decode($p[5], true) ?: []];
+    }
+    return $out;
+}
+
+// ---- cron: the most recent minute at or before $t that the 5-field schedule fires (server time zone).
+function opb_cron_field($f, $lo, $hi) {
+    $ok = [];
+    foreach (explode(',', $f) as $part) {
+        $step = 1;
+        if (strpos($part, '/') !== false) { [$part, $s] = explode('/', $part, 2); $step = max(1, (int)$s); }
+        if ($part === '*') { $a = $lo; $b = $hi; }
+        elseif (strpos($part, '-') !== false) { [$a, $b] = array_map('intval', explode('-', $part, 2)); }
+        elseif (is_numeric($part)) { $a = (int)$part; $b = ($step > 1) ? $hi : $a; }
+        else return null;
+        for ($v = $a; $v <= $b; $v += $step) if ($v >= $lo && $v <= $hi + ($hi === 6 ? 1 : 0)) $ok[$v === 7 && $hi === 6 ? 0 : $v] = true;
+    }
+    return $ok;
+}
+function opb_cron_last($expr, $t) {
+    $f = preg_split('/\s+/', trim((string)$expr));
+    if (count($f) !== 5) return null;
+    [$mi, $ho, $dm, $mo, $dw] = [opb_cron_field($f[0], 0, 59), opb_cron_field($f[1], 0, 23), opb_cron_field($f[2], 1, 31),
+                                 opb_cron_field($f[3], 1, 12), opb_cron_field($f[4], 0, 6)];
+    if (in_array(null, [$mi, $ho, $dm, $mo, $dw], true)) return null;
+    $domAny = $f[2] === '*'; $dowAny = $f[4] === '*';
+    $hours = array_keys($ho); rsort($hours); $mins = array_keys($mi); rsort($mins);
+    $day = strtotime(date('Y-m-d 00:00:00', $t));
+    for ($i = 0; $i < 40; $i++, $day = strtotime('-1 day', $day)) {
+        [$y, $m, $d, $w] = array_map('intval', explode(' ', date('Y n j w', $day)));
+        if (empty($mo[$m])) continue;
+        $dmOk = !empty($dm[$d]); $dwOk = !empty($dw[$w]);
+        $dayOk = ($domAny || $dowAny) ? ($dmOk && $dwOk) : ($dmOk || $dwOk);   // cron: both set = either matches
+        if (!$dayOk) continue;
+        foreach ($hours as $h) foreach ($mins as $mn) {
+            $at = mktime($h, $mn, 0, $m, $d, $y);
+            if ($at <= $t) return $at;
+        }
+    }
+    return null;
+}
+
+// Every row the Status tab shows, grouped. A row: id, name, group, schedule, state, label, summary, last
+// (epoch of the last start), dur, spark (svg points or ''), sparkLabel. States: ok warn fail skip missed running
+// stopped waiting off. Manual jobs (schedule "disabled") show only when they ran in the last manual_days days.
+function opb_status_rows() {
+    $cfg = opb_status_cfg(); if (!$cfg) return [];
+    $now = time();
+    $grace = 60 * max(1, (int)($cfg['grace_minutes'] ?? 15));
+    $manualDays = (int)($cfg['manual_days'] ?? 7);
+    $hide = $cfg['hide_groups'] ?? [];
+    $groups = [];
+    foreach (opb_catalog() as $j) {
+        $id = (string)($j['id'] ?? ''); if (!opb_valid_id($id)) continue;
+        $g = (string)($j['group'] ?? 'Other'); if (in_array($g, $hide, true)) continue;
+        $sched = (string)($j['schedule'] ?? 'disabled');
+        $r = opb_run($id);
+        $row = ['id' => $id, 'name' => (string)($j['name'] ?? $id), 'group' => $g, 'schedule' => $sched,
+                'last' => (int)($r['started'] ?? 0), 'dur' => isset($r['duration']) ? (int)$r['duration'] : null,
+                'summary' => (string)($r['summary'] ?? ''), 'spark' => '', 'sparkLabel' => ''];
+        if ($sched === 'disabled' && (!$r || $now - (int)($r['started'] ?? 0) > $manualDays * 86400)) continue;
+        if (!$r) { $row['state'] = 'waiting'; $row['summary'] = 'No run recorded yet'; }
+        elseif (($r['state'] ?? '') === 'running') {
+            $pid = (int)($r['pid'] ?? 0);
+            if ($pid > 0 && is_dir("/proc/$pid")) { $row['state'] = 'running'; $row['summary'] = 'Running since ' . date('H:i', (int)$r['started']); }
+            else { $row['state'] = 'stopped'; $row['summary'] = 'Stopped before it finished (reboot or killed)'; }
+        } else $row['state'] = in_array($r['level'] ?? '', ['ok', 'warn', 'fail', 'skip'], true) ? $r['level'] : 'ok';
+        if ($sched !== 'disabled' && $sched !== 'start' && $row['state'] !== 'running') {
+            $due = opb_cron_last($sched, $now - $grace);
+            if ($due !== null && $r && (int)($r['started'] ?? 0) < $due - 60) {
+                $row['state'] = 'missed';
+                $row['summary'] = 'Due ' . date('D H:i', $due) . ', last ran ' . ($row['last'] ? date('D H:i', $row['last']) : 'never') . ($row['summary'] !== '' ? ' · ' . $row['summary'] : '');
+            }
+        }
+        if (!empty($r['spark'])) {
+            $vals = [];
+            foreach (opb_hist($id, 30) as $h) if (isset($h['metrics'][$r['spark']])) $vals[] = (float)$h['metrics'][$r['spark']];
+            if (count($vals) >= 2) { $row['spark'] = opb_spark_points($vals, 110, 28); $row['sparkLabel'] = $r['spark'] . ': last ' . count($vals) . ' runs, now ' . end($vals); }
+        }
+        $groups[$g][] = $row;
+    }
+    foreach (($cfg['pins'] ?? []) as $p) {
+        if (!is_array($p) || empty($p['label'])) continue;
+        $g = (string)($p['group'] ?? 'Notes');
+        $groups[$g][] = ['id' => '', 'name' => (string)$p['label'], 'group' => $g, 'schedule' => (string)($p['schedule'] ?? 'pinned'),
+                         'state' => in_array($p['level'] ?? '', ['ok', 'warn', 'fail', 'off'], true) ? $p['level'] : 'off',
+                         'summary' => (string)($p['text'] ?? ''), 'last' => 0, 'dur' => null, 'spark' => '', 'sparkLabel' => '', 'pin' => true];
+    }
+    return $groups;
+}
+function opb_spark_points($vals, $w, $h) {
+    $mx = max($vals); $mn = min($vals); $rg = ($mx - $mn) ?: 1; $n = count($vals); $pts = [];
+    foreach ($vals as $i => $v) $pts[] = round(1 + $i * ($w - 2) / ($n - 1), 1) . ',' . round($h - 2 - ($v - $mn) / $rg * ($h - 4), 1);
+    return implode(' ', $pts);
+}
+
+// Storage fill bars: [{"label","path","note"}] from the settings. Uses statfs only (never wakes a sleeping disk).
+function opb_fills() {
+    $cfg = opb_status_cfg(); if (!$cfg) return [];
+    $warn = (int)($cfg['fill_warn'] ?? 75); $alert = (int)($cfg['fill_alert'] ?? 80); $out = [];
+    foreach (($cfg['fills'] ?? []) as $f) {
+        $p = (string)($f['path'] ?? ''); if ($p === '' || !is_dir($p)) continue;
+        $tot = @disk_total_space($p); $free = @disk_free_space($p);
+        if (!$tot) continue;
+        $pct = (int)round(100 * ($tot - $free) / $tot);
+        $out[] = ['label' => (string)($f['label'] ?? $p), 'note' => (string)($f['note'] ?? ''), 'pct' => $pct,
+                  'level' => $pct >= $alert ? 'fail' : ($pct >= $warn ? 'warn' : 'ok'),
+                  'free' => opb_size($free), 'total' => opb_size($tot)];
+    }
+    return ['bars' => $out, 'alert' => $alert];
+}
+function opb_size($b) { $u = ['B', 'KB', 'MB', 'GB', 'TB', 'PB']; $i = 0; while ($b >= 1024 && $i < 5) { $b /= 1024; $i++; } return round($b, $b < 10 ? 1 : 0) . ' ' . $u[$i]; }
+function opb_dur($s) { if ($s === null) return ''; if ($s < 60) return "{$s}s"; if ($s < 3600) return intdiv($s, 60) . 'm ' . ($s % 60) . 's'; return intdiv($s, 3600) . 'h ' . intdiv($s % 3600, 60) . 'm'; }
+function opb_when($t) { if (!$t) return '—'; return date('Y-m-d', $t) === date('Y-m-d') ? date('H:i', $t) : (time() - $t < 6 * 86400 ? date('D H:i', $t) : date('M j', $t)); }
+function opb_sched_text($s) {
+    if ($s === 'disabled') return 'manual'; if ($s === 'start') return 'at array start'; if ($s === 'pinned') return '';
+    $f = preg_split('/\s+/', trim($s)); if (count($f) !== 5) return $s;
+    [$m, $h, $dm, $mo, $dw] = $f; $days = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+    if ($s === '* * * * *') return 'every minute';
+    if (preg_match('#^\*/(\d+)$#', $m) && $h === '*' && $dm.$mo.$dw === '***') return 'every ' . substr($m, 2) . ' min';
+    if (ctype_digit($m) && $h === '*' && $dm.$mo.$dw === '***') return 'hourly :' . sprintf('%02d', $m);
+    if (ctype_digit($m) && preg_match('#^\*/(\d+)$#', $h, $x) && $dm.$mo.$dw === '***') return "every {$x[1]} h";
+    if (ctype_digit($m) && preg_match('/^[\d,]+$/', $h) && $dm === '*' && $mo === '*') {
+        $t = implode(', ', array_map(fn($x) => sprintf('%02d:%02d', $x, $m), explode(',', $h)));
+        if ($dw === '*') return strpos($h, ',') === false ? "daily $t" : $t;
+        if ($dw === '1-5') return "weekdays $t";
+        if (ctype_digit($dw)) return $days[(int)$dw] . " $t";
+    }
+    return $s;
+}
+// Counts for the summary cards and the Dashboard tile.
+function opb_status_counts($groups) {
+    $n = ['ok' => 0, 'warn' => 0, 'fail' => 0, 'missed' => 0, 'running' => 0, 'skip' => 0, 'stopped' => 0, 'waiting' => 0, 'off' => 0];
+    foreach ($groups as $rows) foreach ($rows as $r) if (empty($r['pin'])) $n[$r['state']] = ($n[$r['state']] ?? 0) + 1;
+    return $n;
+}

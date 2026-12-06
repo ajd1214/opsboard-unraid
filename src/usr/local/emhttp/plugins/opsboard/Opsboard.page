@@ -6,7 +6,8 @@ Tag="check-square-o"
 Markdown="false"
 ---
 <?php
-// Opsboard: an optional self-check result, plus Check / GO buttons for the jobs in the settings file.
+// Opsboard: tabs Status (run records, storage fill, self-check), Jobs (Check / GO buttons) and History.
+// Status and History appear only when the settings have a "status" section; otherwise the page is the Jobs list.
 // Opening this page runs nothing. Every job starts only from a button, and every GO needs a
 // finished dry run of the same job first (enforced in include/action.php).
 require_once '/usr/local/emhttp/plugins/opsboard/include/lib.php';
@@ -17,6 +18,15 @@ $lvl = opb_level($last);
 $csrf = $var['csrf_token'] ?? '';
 $jobs = opb_jobs();
 $word = ['ok' => 'All automated checks passed', 'warn' => 'Warnings', 'fail' => 'Failures', 'none' => 'No self-check has run yet'];
+// Status tab (only when the settings have a "status" section): read-only view of run records.
+$st = opb_status_cfg();
+$groups = $st ? opb_status_rows() : [];
+$counts = opb_status_counts($groups);
+$fills = $st ? opb_fills() : [];
+$histJobs = [];
+if ($st) foreach (opb_catalog() as $j) if (opb_valid_id($j['id'] ?? '') && is_file(opb_sdir() . '/' . $j['id'] . '.hist')) $histJobs[$j['id']] = $j['name'] ?? $j['id'];
+$label = ['ok' => 'OK', 'warn' => 'WARN', 'fail' => 'FAILED', 'skip' => 'SKIPPED', 'missed' => 'MISSED', 'running' => 'RUNNING',
+          'stopped' => 'STOPPED', 'waiting' => 'NO DATA', 'off' => 'OFF'];
 ?>
 <style>
 .ob-banner{display:flex;align-items:center;gap:16px;padding:12px 16px;border-radius:6px;margin:8px 0 14px;border:2px solid}
@@ -37,6 +47,45 @@ $word = ['ok' => 'All automated checks passed', 'warn' => 'Warnings', 'fail' => 
 .ob-msg{margin-left:8px;font-size:.9em;opacity:.85}
 .ob-go{background:#b33 !important;color:#fff !important}
 .ob-go:disabled{opacity:.35}
+.ob-tabs{display:flex;gap:2px;border-bottom:1px solid color-mix(in srgb,currentColor 20%,transparent);margin:4px 0 16px}
+.ob-tabs a{padding:10px 16px;text-decoration:none;color:inherit;opacity:.7;border-bottom:3px solid transparent;margin-bottom:-1px}
+.ob-tabs a.on{opacity:1;font-weight:600;border-bottom-color:#f0883e}
+.ob-tab{display:none}.ob-tab.on{display:block}
+.ob-cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px;margin-bottom:16px}
+.ob-card{border:1px solid color-mix(in srgb,currentColor 20%,transparent);border-radius:8px;padding:12px 14px}
+.ob-card small{display:block;opacity:.7;text-transform:uppercase;letter-spacing:.05em;font-size:.78em}
+.ob-card b{display:block;font-size:1.8em;margin:4px 0 2px}
+.ob-card span{opacity:.7;font-size:.85em}
+.ob-panel{border:1px solid color-mix(in srgb,currentColor 20%,transparent);border-radius:8px;margin-bottom:16px;overflow:hidden}
+.ob-panel>header{display:flex;justify-content:space-between;align-items:baseline;gap:8px;padding:10px 16px;border-bottom:1px solid color-mix(in srgb,currentColor 15%,transparent)}
+.ob-panel>header h3{margin:0;font-size:1.05em}.ob-panel>header span{opacity:.7;font-size:.85em}
+.ob-fills{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:14px 24px;padding:14px 16px}
+.ob-fill .t{display:flex;justify-content:space-between;font-size:.92em;margin-bottom:5px}
+.ob-fill .bar{position:relative;height:10px;border-radius:5px;background:color-mix(in srgb,currentColor 14%,transparent)}
+.ob-fill .bar i{display:block;height:10px;border-radius:5px}
+.ob-fill .bar em{position:absolute;top:-3px;width:2px;height:16px;background:currentColor;opacity:.55}
+.ob-fill small{opacity:.7}
+.ob-groups{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,560px),1fr));gap:16px}
+.ob-groups .ob-panel{margin:0}
+.ob-row{display:flex;flex-wrap:wrap;align-items:center;gap:6px 14px;padding:9px 16px;border-bottom:1px solid color-mix(in srgb,currentColor 9%,transparent);color:inherit;text-decoration:none}
+.ob-row:last-child{border-bottom:0}
+a.ob-row:hover{background:color-mix(in srgb,currentColor 5%,transparent)}
+.ob-row .n{flex:1 1 220px;min-width:0}.ob-row .n b{display:block}
+.ob-row .n span{opacity:.8;font-size:.88em;overflow-wrap:anywhere}
+.ob-row .w{flex:0 0 112px;text-align:right;font-size:.88em}.ob-row .w span{display:block;opacity:.65;font-size:.92em}
+.ob-row svg{flex:0 0 110px}
+.ob-b{display:inline-block;flex:0 0 78px;text-align:center;font-size:.75em;font-weight:700;letter-spacing:.04em;padding:3px 0;border-radius:4px}
+.s-ok{color:#2f9e44;background:color-mix(in srgb,#2f9e44 16%,transparent)}
+.s-warn,.s-stopped{color:#c98a00;background:color-mix(in srgb,#e0a020 18%,transparent)}
+.s-fail{color:#d63939;background:color-mix(in srgb,#e03c3c 16%,transparent)}
+.s-missed,.s-running{color:#2f81f7;background:color-mix(in srgb,#2f81f7 16%,transparent)}
+.s-skip,.s-waiting,.s-off{color:inherit;opacity:.75;background:color-mix(in srgb,currentColor 12%,transparent)}
+.f-ok{background:#2f9e44}.f-warn{background:#e0a020}.f-fail{background:#e03c3c}
+.ob-note{opacity:.7;font-size:.85em;display:flex;flex-wrap:wrap;gap:6px 18px;margin:12px 0}
+.ob-hist{width:100%;border-collapse:collapse}
+.ob-hist td,.ob-hist th{padding:6px 10px;border-bottom:1px solid color-mix(in srgb,currentColor 10%,transparent);text-align:left;vertical-align:top}
+.ob-hist .r{text-align:right;white-space:nowrap}
+.ob-hist .ob-b{width:78px}
 </style>
 
 <h2 style="margin:6px 0 4px"><?=opb_h(opb_title())?></h2>
@@ -44,7 +93,81 @@ $word = ['ok' => 'All automated checks passed', 'warn' => 'Warnings', 'fail' => 
 <p>No settings yet. Opsboard reads its jobs from <code><?=opb_h(OB_CFG)?></code>; see the README for the format.</p>
 <?php else: ?>
 
+<?php if ($st): ?>
+<nav class="ob-tabs" aria-label="Opsboard tabs">
+  <a href="#status" data-tab="status">Status</a>
+  <a href="#jobs" data-tab="jobs">Jobs</a>
+  <a href="#history" data-tab="history">History</a>
+  <span style="margin-left:auto;align-self:center;opacity:.65;font-size:.85em">Read <?=date('H:i:s')?> &middot; <a href="#" onclick="location.reload();return false" style="color:inherit">Refresh</a></span>
+</nav>
+<?php endif; ?>
+
+<?php if ($st): ?>
+<section class="ob-tab" id="ob-tab-status">
+<div class="ob-cards">
+<?php if ($check): $lc = ['ok' => '#2f9e44', 'warn' => '#c98a00', 'fail' => '#d63939', 'none' => 'inherit'][$lvl]; ?>
+  <div class="ob-card"><small>Self-check</small>
+    <b style="color:<?=$lc?>"><?=['ok' => 'PASS', 'warn' => 'WARN', 'fail' => 'FAIL', 'none' => '—'][$lvl]?></b>
+    <span><?=$last ? opb_h(opb_ago($last['at'] ?? '')) : 'not run yet'?></span></div>
+<?php endif; ?>
+  <div class="ob-card"><small>OK</small><b style="color:#2f9e44"><?=$counts['ok'] + $counts['skip']?></b><span><?=$counts['running'] ? $counts['running'] . ' running now' : 'ran clean'?></span></div>
+  <div class="ob-card"><small>Warnings</small><b style="color:#c98a00"><?=$counts['warn'] + $counts['stopped']?></b><span>ran, needs a look</span></div>
+  <div class="ob-card"><small>Failed</small><b style="color:#d63939"><?=$counts['fail']?></b><span>non-zero exit</span></div>
+  <div class="ob-card"><small>Missed</small><b style="color:#2f81f7"><?=$counts['missed']?></b><span>late vs schedule</span></div>
+</div>
+
 <?php if ($check): ?>
+<details class="ob-panel" style="padding:0">
+  <summary style="padding:10px 16px;cursor:pointer"><b><?=opb_h($last['result'] ?? $word[$lvl])?></b> <span style="opacity:.7">&middot; self-check details</span></summary>
+  <div style="padding:6px 16px 12px">
+  <input type="button" value="<?=opb_h($check['label'] ?? 'Run all checks')?>" onclick="obCheck(this)"><span class="ob-msg" id="ob-check-msg"></span>
+  <pre class="ob-out" id="ob-check-out"></pre>
+  <?php if ($last): ?><table class="ob-checks" style="margin-top:8px">
+  <?php foreach (($last['checks'] ?? []) as $c): ?>
+  <tr><td class="ob-st <?=opb_h($c['status'] ?? '')?>"><?=opb_h($c['status'] ?? '')?></td><td style="width:34px"><?=opb_h($c['item'] ?? '')?></td>
+  <td style="width:220px"><?=opb_h($c['name'] ?? '')?></td><td><?=opb_h($c['detail'] ?? '')?></td></tr>
+  <?php endforeach; ?></table><?php endif; ?>
+  <?php if (!empty($check['note'])): ?><p style="opacity:.75"><?=opb_h($check['note'])?></p><?php endif; ?>
+  </div>
+</details>
+<?php endif; ?>
+
+<?php if (!empty($fills['bars'])): ?>
+<div class="ob-panel">
+  <header><h3>Storage fill</h3><span>marker = <?=(int)$fills['alert']?>%</span></header>
+  <div class="ob-fills">
+  <?php foreach ($fills['bars'] as $f): ?>
+    <div class="ob-fill"><div class="t"><span><?=opb_h($f['label'])?></span><b class="s-<?=$f['level']?>" style="background:none"><?=$f['pct']?>%</b></div>
+      <div class="bar"><i class="f-<?=$f['level']?>" style="width:<?=min(100, $f['pct'])?>%"></i><em style="left:<?=(int)$fills['alert']?>%"></em></div>
+      <small><?=opb_h($f['free'])?> free of <?=opb_h($f['total'])?><?=$f['note'] !== '' ? ' &middot; ' . opb_h($f['note']) : ''?></small></div>
+  <?php endforeach; ?>
+  </div>
+</div>
+<?php endif; ?>
+
+<div class="ob-groups">
+<?php foreach ($groups as $g => $rows):
+  $bad = count(array_filter($rows, fn($r) => in_array($r['state'], ['warn', 'fail', 'missed', 'stopped'], true))); ?>
+<div class="ob-panel">
+  <header><h3><?=opb_h($g)?></h3><span><?=$bad ? "$bad need a look" : 'all good'?></span></header>
+  <?php foreach ($rows as $r): $tag = $r['id'] !== '' && isset($histJobs[$r['id']]) ? 'a' : 'div'; ?>
+  <<?=$tag?> class="ob-row"<?=$tag === 'a' ? ' href="#history:' . $r['id'] . '" title="Open its history"' : ''?>>
+    <span class="ob-b s-<?=$r['state']?>"><?=$label[$r['state']] ?? strtoupper($r['state'])?></span>
+    <div class="n"><b><?=opb_h($r['name'])?></b><span><?=opb_h($r['summary'])?></span></div>
+    <div class="w"><?=opb_h(opb_when($r['last']))?><?=$r['dur'] !== null && $r['state'] !== 'running' ? ' &middot; ' . opb_h(opb_dur($r['dur'])) : ''?><span><?=opb_h(opb_sched_text($r['schedule']))?></span></div>
+    <?php if ($r['spark'] !== ''): ?><svg width="110" height="28" viewBox="0 0 110 28" role="img" aria-label="<?=opb_h($r['sparkLabel'])?>"><title><?=opb_h($r['sparkLabel'])?></title><polyline points="<?=$r['spark']?>" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" opacity=".8"/></svg>
+    <?php else: ?><span style="flex:0 0 110px"></span><?php endif; ?>
+  </<?=$tag?>>
+  <?php endforeach; ?>
+</div>
+<?php endforeach; ?>
+</div>
+<div class="ob-note"><span>MISSED = no run at its last scheduled time (<?=(int)($st['grace_minutes'] ?? 15)?> min grace)</span><span>Lines = the job's own number over its last 30 runs</span><span>Manual jobs show for <?=(int)($st['manual_days'] ?? 7)?> days after a run</span><span>Click a job for its history</span></div>
+</section>
+<?php endif; ?>
+
+<section class="ob-tab" id="ob-tab-jobs">
+<?php if ($check && !$st): ?>
 <div class="ob-banner ob-<?=$lvl?>">
   <div><b><?=opb_h($last['result'] ?? $word[$lvl])?></b><br>
   <span><?=$last ? opb_h($word[$lvl]) . ' &middot; ' . opb_h(opb_ago($last['at'] ?? '')) : 'Click ' . opb_h($check['label'] ?? 'Run all checks') . '.'?></span></div>
@@ -62,7 +185,6 @@ $word = ['ok' => 'All automated checks passed', 'warn' => 'Warnings', 'fail' => 
 <?php if (!empty($check['note'])): ?><p style="opacity:.75"><?=opb_h($check['note'])?></p><?php endif; ?>
 <?php endif; ?>
 
-<h2 style="margin-top:18px">Jobs</h2>
 <p style="opacity:.75">Run the dry run / check first and read it. GO unlocks for <?=(int)(opb_window() / 60)?> minutes after a finished dry run.</p>
 <div class="ob-jobs">
 <?php foreach ($jobs as $k => $j): $hasGo = opb_command($k, 'go') !== null; $hasRb = opb_command($k, 'rollback') !== null; ?>
@@ -76,6 +198,21 @@ $word = ['ok' => 'All automated checks passed', 'warn' => 'Warnings', 'fail' => 
 </div>
 <?php endforeach; ?>
 </div>
+</section>
+
+<?php if ($st): ?>
+<section class="ob-tab" id="ob-tab-history">
+<?php if (!$histJobs): ?><p>No runs recorded yet.</p><?php else: ?>
+<label for="ob-hjob">Job </label>
+<select id="ob-hjob" onchange="obHistory(this.value)">
+<?php foreach ($histJobs as $id => $n): ?><option value="<?=opb_h($id)?>"><?=opb_h($n)?></option><?php endforeach; ?>
+</select>
+<div class="ob-panel" style="margin-top:12px"><header><h3 id="ob-hchart-t">Trend</h3><span id="ob-hchart-s"></span></header>
+  <div style="padding:10px 16px"><svg id="ob-hchart" width="100%" height="120" viewBox="0 0 800 120" preserveAspectRatio="none" role="img" aria-label="Trend over recent runs"></svg></div></div>
+<div class="ob-panel" style="overflow-x:auto"><table class="ob-hist"><thead><tr><th>Finished</th><th>Result</th><th class="r">Took</th><th>Summary</th></tr></thead><tbody id="ob-hrows"></tbody></table></div>
+<?php endif; ?>
+</section>
+<?php endif; ?>
 <?php endif; ?>
 
 <script>
@@ -117,8 +254,41 @@ function obButtons(job, s){
   const go = box.querySelector('.ob-go'), rb = box.querySelector('.ob-rb');
   if (go) go.disabled = !s.go_ready; if (rb) rb.disabled = !s.go_ready;
 }
+// Tabs: Status (first), Jobs, History. The address keeps the tab (#jobs, #history:<job>).
+function obTab(name){
+  const tabs = document.querySelectorAll('.ob-tabs a[data-tab]');
+  if (!tabs.length) { const j = document.getElementById('ob-tab-jobs'); if (j) j.classList.add('on'); return; }
+  const [t, arg] = (name || 'status').split(':');
+  const want = document.getElementById('ob-tab-' + t) ? t : 'status';
+  tabs.forEach(a => a.classList.toggle('on', a.dataset.tab === want));
+  document.querySelectorAll('.ob-tab').forEach(s => s.classList.toggle('on', s.id === 'ob-tab-' + want));
+  if (want === 'history') { const sel = document.getElementById('ob-hjob'); if (sel) { if (arg && [...sel.options].some(o => o.value === arg)) sel.value = arg; obHistory(sel.value); } }
+}
+window.addEventListener('hashchange', () => obTab(location.hash.slice(1)));
+const obLabel = <?=json_encode($label)?>;
+function obEsc(s){ return String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+function obDur(s){ return s < 60 ? s + 's' : s < 3600 ? Math.floor(s/60) + 'm ' + (s%60) + 's' : Math.floor(s/3600) + 'h ' + Math.floor(s%3600/60) + 'm'; }
+// History: last 100 runs of one job, newest first, plus a line of its own number (or its run time).
+async function obHistory(id){
+  if (!id) return;
+  const j = await obPost({action:'history', id}); if (!j.ok) return;
+  document.getElementById('ob-hrows').innerHTML = j.runs.map(r =>
+    '<tr><td>' + obEsc(new Date(r.at*1000).toLocaleString([], {weekday:'short', month:'short', day:'numeric', hour:'2-digit', minute:'2-digit'})) + '</td>' +
+    '<td><span class="ob-b s-' + obEsc(r.level) + '">' + obEsc(obLabel[r.level] || r.level) + '</span></td>' +
+    '<td class="r">' + obDur(r.dur) + '</td><td>' + obEsc(r.summary) + (r.rc ? ' <span style="opacity:.6">(exit ' + r.rc + ')</span>' : '') + '</td></tr>').join('');
+  const m = j.spark, old = [...j.runs].reverse();
+  const vals = old.map(r => m && r.metrics[m] !== undefined ? +r.metrics[m] : (m ? null : r.dur)).filter(v => v !== null);
+  document.getElementById('ob-hchart-t').textContent = m ? m.replace(/_/g, ' ') : 'Run time (seconds)';
+  const svg = document.getElementById('ob-hchart');
+  if (vals.length < 2) { svg.innerHTML = ''; document.getElementById('ob-hchart-s').textContent = 'needs 2+ runs'; return; }
+  const mx = Math.max(...vals), mn = Math.min(...vals), rg = (mx - mn) || 1;
+  const pts = vals.map((v, i) => (4 + i * 792 / (vals.length - 1)).toFixed(1) + ',' + (112 - (v - mn) / rg * 104).toFixed(1)).join(' ');
+  svg.innerHTML = '<polyline points="' + pts + '" fill="none" stroke="#f0883e" stroke-width="2" vector-effect="non-scaling-stroke"/>';
+  document.getElementById('ob-hchart-s').textContent = 'low ' + mn + ' · high ' + mx + ' · now ' + vals[vals.length - 1] + ' · ' + vals.length + ' runs';
+}
 // On load: unlock GO where a recent dry run finished, and show any job still running.
 document.addEventListener('DOMContentLoaded', async () => {
+  obTab(location.hash.slice(1));
   for (const job of <?=json_encode(array_keys($jobs))?>) {
     const s = await obPost({action:'status', job}); if (!s.ok) continue;
     obButtons(job, s);

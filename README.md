@@ -1,6 +1,7 @@
 # Opsboard for Unraid
 
-A small Unraid page (Utilities → Opsboard) and Dashboard tile for the routine jobs on your server:
+A small Unraid page (Utilities → Opsboard) and Dashboard tile for the routine jobs on your server, in three tabs:
+**Status**, **Jobs** and **History** (Status and History need the optional `status` settings below).
 
 - **Self-check (optional):** a button that runs your own check script, and a table of its last result
   (PASS / WARN / FAIL / MANUAL per item). The Dashboard tile shows it at a glance.
@@ -60,6 +61,37 @@ the buttons always match the scripts they run. Without the file the page says so
 
 Commands run as root, so treat the settings file like a script: only root should write it (the flash drive
 is root-only on Unraid).
+
+## Status and History tabs (optional): `"status"` in the settings
+
+The Status tab shows how every job last went, from files your own scripts write. Opsboard only reads them;
+opening the page runs nothing. Without a `status` section the page is the Jobs list, as before.
+
+```json
+"status": {
+  "dir": "/mnt/cache/appdata/my-ops/status",
+  "grace_minutes": 15,
+  "manual_days": 7,
+  "fill_warn": 75, "fill_alert": 80,
+  "fills": [ { "label": "cache", "path": "/mnt/cache", "note": "appdata" } ],
+  "pins":  [ { "group": "Backups", "label": "Offsite copy", "level": "off", "text": "Not set up yet." } ],
+  "hide_groups": []
+}
+```
+
+Files in `dir` (ids: lower case letters, digits and `-`):
+
+- `_catalog.json`: `{"jobs": [{"id", "name", "group", "schedule", "desc"}]}`. `schedule` is a 5-field cron line,
+  `start` or `disabled` (manual). Every job listed here gets a row; a manual job shows only if it ran in the
+  last `manual_days` days.
+- `<id>.json`, the latest run: `{"state": "running"|"done", "started", "finished", "pid", "rc", "duration",
+  "level": "ok"|"warn"|"fail"|"skip", "summary", "metrics": {"name": number}, "spark": "name"}` (times in epoch seconds).
+- `<id>.hist`, one line per finished run, tab-separated: `finished  rc  duration  level  summary  metrics-json`.
+  The trend line and the History chart use the `spark` metric (or the run time when there is none).
+
+A scheduled job is **MISSED** when it has not started since its last scheduled time (plus `grace_minutes`).
+A `running` record whose process is gone shows as **STOPPED**. Fill bars use statfs only, so they never wake a
+sleeping disk. Pins are fixed notes you want in a group (for example a job you turned off on purpose).
 
 ## Build
 

@@ -16,6 +16,17 @@ foreach (($obLast['checks'] ?? []) as $c) if (($c['status'] ?? '') === 'FAIL' ||
   $obBad .= "<div style='margin:2px 0'><b style='color:" . ($c['status'] === 'FAIL' ? '#e03c3c' : '#e0a020') . "'>{$c['status']}</b> "
           . opb_h($c['item'] ?? '') . ' ' . opb_h($c['name'] ?? '') . "</div>";
 if ($obLast && !$obBad) $obBad = "<div>All automated checks passed.</div>";
+// Jobs line from the Status tab (only when the settings have a "status" section).
+$obJobs = '';
+if (opb_status_cfg()) {
+  $c = opb_status_counts(opb_status_rows());
+  $obJobs = "<div style='margin-top:6px;padding-top:4px;border-top:1px solid rgba(128,128,128,.3)'><a href='/Utilities/Opsboard#status' style='color:inherit'>Jobs:</a> "
+          . ($c['ok'] + $c['skip']) . " ok"
+          . ($c['warn'] + $c['stopped'] ? " &middot; <b style='color:#e0a020'>" . ($c['warn'] + $c['stopped']) . " warn</b>" : '')
+          . ($c['fail'] ? " &middot; <b style='color:#e03c3c'>{$c['fail']} failed</b>" : '')
+          . ($c['missed'] ? " &middot; <b style='color:#2f81f7'>{$c['missed']} missed</b>" : '')
+          . ($c['running'] ? " &middot; {$c['running']} running" : '') . "</div>";
+}
 
 $obVer = @parse_ini_file('/etc/unraid-version')['version'] ?? '0';
 $obLink = "<a href='/Utilities/Opsboard' title='Open $obT'><i class='fa fa-fw fa-external-link control'></i></a>";
@@ -33,6 +44,7 @@ $mytiles['opsboard']['column1'] = <<<EOT
 <div style="margin-bottom:4px">{$obN['FAIL']} fail &middot; {$obN['WARN']} warn &middot; {$obN['PASS']} pass &middot; {$obN['MANUAL']} by hand</div>
 $obBad
 </div></a>
+$obJobs
 </td></tr>
 </tbody>
 EOT;
