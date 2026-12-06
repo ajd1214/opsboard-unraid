@@ -2,13 +2,13 @@
 <!DOCTYPE PLUGIN [
 <!ENTITY name      "opsboard">
 <!ENTITY author    "ajd1214">
-<!ENTITY version   "2026.12.05">
+<!ENTITY version   "2026.12.06">
 <!ENTITY launch    "Utilities/Opsboard">
 <!ENTITY gitURL    "https://raw.githubusercontent.com/ajd1214/opsboard-unraid/main">
 <!ENTITY pluginURL "&gitURL;/opsboard.plg">
 <!ENTITY plgPATH   "/boot/config/plugins/&name;">
 <!ENTITY emhttp    "/usr/local/emhttp/plugins/&name;">
-<!ENTITY pkgSHA    "0bc45eeb52b8870772e0a59a684317820adadea8fd0f72c1eff799fe418acafc">
+<!ENTITY pkgSHA    "5db34f95bd0231f15e3478be6d8ec708bfb0ea5519c136f512cf7ac04e2cc72d">
 ]>
 <PLUGIN name="&name;"
         author="&author;"
@@ -19,6 +19,9 @@
         min="6.12.0">
 
 <CHANGES>
+###2026.12.06
+- Tabs, job rows and Refresh now always stay on the same page (Unraid opened them as a new page).
+
 ###2026.12.05
 - New Status tab (opens first): every job's last run, result line, run time and a trend line; MISSED when a scheduled job did not run; storage fill bars; pinned notes. Needs a "status" section in the settings (see README).
 - New History tab: the last 100 runs of any job with a chart. Jobs moved to their own tab.

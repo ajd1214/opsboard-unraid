@@ -98,7 +98,7 @@ a.ob-row:hover{background:color-mix(in srgb,currentColor 5%,transparent)}
   <a href="#status" data-tab="status">Status</a>
   <a href="#jobs" data-tab="jobs">Jobs</a>
   <a href="#history" data-tab="history">History</a>
-  <span style="margin-left:auto;align-self:center;opacity:.65;font-size:.85em">Read <?=date('H:i:s')?> &middot; <a href="#" onclick="location.reload();return false" style="color:inherit">Refresh</a></span>
+  <span style="margin-left:auto;align-self:center;opacity:.65;font-size:.85em">Read <?=date('H:i:s')?> &middot; <a href="#status" data-reload="1" style="color:inherit">Refresh</a></span>
 </nav>
 <?php endif; ?>
 
@@ -151,7 +151,7 @@ a.ob-row:hover{background:color-mix(in srgb,currentColor 5%,transparent)}
 <div class="ob-panel">
   <header><h3><?=opb_h($g)?></h3><span><?=$bad ? "$bad need a look" : 'all good'?></span></header>
   <?php foreach ($rows as $r): $tag = $r['id'] !== '' && isset($histJobs[$r['id']]) ? 'a' : 'div'; ?>
-  <<?=$tag?> class="ob-row"<?=$tag === 'a' ? ' href="#history:' . $r['id'] . '" title="Open its history"' : ''?>>
+  <<?=$tag?> class="ob-row"<?=$tag === 'a' ? ' href="#history:' . $r['id'] . '" data-go="history:' . $r['id'] . '" title="Open its history"' : ''?>>
     <span class="ob-b s-<?=$r['state']?>"><?=$label[$r['state']] ?? strtoupper($r['state'])?></span>
     <div class="n"><b><?=opb_h($r['name'])?></b><span><?=opb_h($r['summary'])?></span></div>
     <div class="w"><?=opb_h(opb_when($r['last']))?><?=$r['dur'] !== null && $r['state'] !== 'running' ? ' &middot; ' . opb_h(opb_dur($r['dur'])) : ''?><span><?=opb_h(opb_sched_text($r['schedule']))?></span></div>
@@ -265,6 +265,17 @@ function obTab(name){
   if (want === 'history') { const sel = document.getElementById('ob-hjob'); if (sel) { if (arg && [...sel.options].some(o => o.value === arg)) sel.value = arg; obHistory(sel.value); } }
 }
 window.addEventListener('hashchange', () => obTab(location.hash.slice(1)));
+// Tab, job-row and Refresh clicks are handled here, before anything else on the Unraid page sees them,
+// so they always stay on this page (Unraid's own link handling opened them as a new page).
+window.addEventListener('click', e => {
+  const a = e.target.closest && e.target.closest('.ob-tabs a[data-tab], a[data-go], a[data-reload]');
+  if (!a) return;
+  e.preventDefault(); e.stopImmediatePropagation();
+  if (a.dataset.reload) { location.reload(); return; }
+  const to = a.dataset.go || a.dataset.tab;
+  history.replaceState(null, '', location.pathname + location.search + '#' + to);
+  obTab(to);
+}, true);
 const obLabel = <?=json_encode($label)?>;
 function obEsc(s){ return String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
 function obDur(s){ return s < 60 ? s + 's' : s < 3600 ? Math.floor(s/60) + 'm ' + (s%60) + 's' : Math.floor(s/3600) + 'h ' + Math.floor(s%3600/60) + 'm'; }
