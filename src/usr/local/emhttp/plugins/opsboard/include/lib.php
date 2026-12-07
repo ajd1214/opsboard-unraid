@@ -9,7 +9,7 @@
 const OB_CFG = '/boot/config/plugins/opsboard/opsboard.json';
 const OB_US  = '/boot/config/plugins/user.scripts/scripts';
 const OB_RUN = '/tmp/opsboard';                     // job logs, pid files, finished markers (RAM)
-const OB_MODES = ['dry', 'go', 'rollback'];
+const OB_MODES = ['dry', 'go', 'rollback', 'on', 'off'];   // on/off: "switch" jobs only (no dry run needed)
 
 function opb_h($s) { return htmlspecialchars((string)$s, ENT_QUOTES); }
 
@@ -231,6 +231,12 @@ function opb_status_rows() {
         }
         $groups[$g][] = $row;
     }
+    foreach (opb_jobs() as $k => $j) {
+        if (!opb_is_switch($j) || empty($j['group'])) continue;
+        $w = opb_switch_state($k);
+        $groups[(string)$j['group']][] = ['id' => '', 'name' => (string)($j['label'] ?? $k), 'group' => (string)$j['group'], 'schedule' => 'pinned',
+            'state' => $w['level'], 'badge' => $w['badge'], 'summary' => $w['summary'], 'last' => 0, 'dur' => null, 'spark' => '', 'sparkLabel' => '', 'pin' => true];
+    }
     foreach (($cfg['pins'] ?? []) as $p) {
         if (!is_array($p) || empty($p['label'])) continue;
         $g = (string)($p['group'] ?? 'Notes');
@@ -285,4 +291,50 @@ function opb_status_counts($groups) {
     $n = ['ok' => 0, 'warn' => 0, 'fail' => 0, 'missed' => 0, 'running' => 0, 'skip' => 0, 'stopped' => 0, 'waiting' => 0, 'off' => 0];
     foreach ($groups as $rows) foreach ($rows as $r) if (empty($r['pin'])) $n[$r['state']] = ($n[$r['state']] ?? 0) + 1;
     return $n;
+}
+
+
+// ---- Switch jobs ("kind": "switch"): two User Scripts entries that turn something ON / OFF, plus its state
+// read from files another tool keeps up to date. Settings (all optional except dir/flag):
+//   "on": "us:<folder>", "off": "us:<folder>", "group": "...",
+//   "state": {"dir": "...", "flag": "<file: exists = ON>", "version_file": "...", "min_version": 9,
+//             "heartbeat_file": "<epoch seconds>", "stale_seconds": 300,
+//             "fields": [{"label": "...", "file": "...", "map": {"value": "shown"}, "format": "files_bytes"}]}
+// Reading the state never runs anything. Missing folder / old version / missing entries = "not installed".
+function opb_is_switch($j) { return ($j['kind'] ?? '') === 'switch'; }
+function opb_switch_state($key) {
+    $j = opb_jobs()[$key] ?? null;
+    $out = ['state' => 'not_installed', 'badge' => 'NOT INSTALLED', 'level' => 'waiting', 'summary' => '', 'can_on' => false, 'can_off' => false];
+    if (!$j || !opb_is_switch($j)) return $out;
+    $st = $j['state'] ?? [];
+    $dir = rtrim((string)($st['dir'] ?? ''), '/');
+    $read = function ($f) use ($dir) { return ($f === '' || $f === null) ? '' : trim((string)@file_get_contents("$dir/" . basename((string)$f))); };
+    if ($dir === '' || !is_dir($dir)) { $out['summary'] = 'Not installed (no state folder)'; return $out; }
+    $min = (int)($st['min_version'] ?? 0);
+    if ($min > 0) {
+        $ver = (int)$read($st['version_file'] ?? 'version');
+        if ($ver < $min) { $out['summary'] = ($ver ? "Not installed: running v$ver, the switch needs v$min" : "Not installed: switch needs v$min") . (empty($st['below_min_note']) ? '' : ' (' . $st['below_min_note'] . ')'); return $out; }
+    }
+    if (opb_command($key, 'on') === null || opb_command($key, 'off') === null) { $out['summary'] = 'Not installed: the ON/OFF User Scripts entries are not there yet'; return $out; }
+    $on = is_file("$dir/" . basename((string)($st['flag'] ?? 'flag')));
+    $parts = [];
+    foreach (($st['fields'] ?? []) as $f) {
+        $v = $read($f['file'] ?? '');
+        if ($v === '') continue;
+        if (($f['format'] ?? '') === 'files_bytes') {
+            [$n, $b] = array_map('intval', preg_split('/\s+/', $v) + [0, 0]);
+            $v = $n ? "$n file" . ($n === 1 ? '' : 's') . ' (' . opb_size($b) . ')' : (string)($f['empty'] ?? 'none');
+        } elseif (isset($f['map'][$v])) $v = (string)$f['map'][$v];
+        $parts[] = (string)($f['label'] ?? $f['file']) . ': ' . $v;
+    }
+    $level = $on ? 'ok' : 'off';
+    if (!empty($st['heartbeat_file'])) {
+        $hb = (int)$read($st['heartbeat_file']); $age = time() - $hb;
+        if ($hb <= 0 || $age > (int)($st['stale_seconds'] ?? 300)) {
+            $level = 'warn';
+            array_unshift($parts, ($st['heartbeat_label'] ?? 'Updater') . ' NOT RUNNING' . ($hb > 0 ? ' (last run ' . opb_dur($age) . ' ago)' : ''));
+        } else $parts[] = ($st['heartbeat_label'] ?? 'Updater') . ' ran ' . opb_dur($age) . ' ago';
+    }
+    return ['state' => $on ? 'on' : 'off', 'badge' => $on ? 'ON' : 'OFF', 'level' => $level,
+            'summary' => implode(' · ', $parts), 'can_on' => !$on, 'can_off' => $on];
 }

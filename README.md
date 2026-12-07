@@ -93,6 +93,27 @@ A scheduled job is **MISSED** when it has not started since its last scheduled t
 A `running` record whose process is gone shows as **STOPPED**. Fill bars use statfs only, so they never wake a
 sleeping disk. Pins are fixed notes you want in a group (for example a job you turned off on purpose).
 
+## Job groups and switch jobs
+
+- Any job may carry `"group": "..."`: the Jobs tab then shows a heading per group, in the order groups first appear.
+- A **switch job** (`"kind": "switch"`) turns something ON or OFF by running one of two commands, and shows its
+  state read from files another tool keeps current. No dry run is needed. Its state also shows as a row in its
+  group on the Status tab (not counted in the totals).
+
+```json
+{ "key": "fastlane", "kind": "switch", "group": "Recovery", "label": "Fast Lane",
+  "on": "us:040-fast-lane-on", "off": "us:050-fast-lane-off",
+  "state": { "dir": "/mnt/cache/agent", "flag": "fastlane",
+             "version_file": "version", "min_version": 9, "below_min_note": "older versions keep it on",
+             "heartbeat_file": "heartbeat", "heartbeat_label": "Relay", "stale_seconds": 300,
+             "fields": [ { "label": "Share", "file": "share_mode", "map": { "array": "Array only" } },
+                         { "label": "Waiting", "file": "queue", "format": "files_bytes", "empty": "nothing" } ] } }
+```
+
+`flag` present = ON. Below `min_version`, without the state folder, or without both commands it shows NOT INSTALLED
+(buttons off). A heartbeat older than `stale_seconds` turns the row amber with "NOT RUNNING". `files_bytes` reads
+`<files> <bytes>`. Reading the state runs nothing.
+
 ## Build
 
 `./build.sh` packs `src/` into `packages/opsboard-<version>.txz` and writes its SHA256 into `opsboard.plg`.

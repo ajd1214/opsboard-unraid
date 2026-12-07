@@ -47,6 +47,8 @@ $label = ['ok' => 'OK', 'warn' => 'WARN', 'fail' => 'FAILED', 'skip' => 'SKIPPED
 .ob-msg{margin-left:8px;font-size:.9em;opacity:.85}
 .ob-go{background:#b33 !important;color:#fff !important}
 .ob-go:disabled{opacity:.35}
+.ob-jgroup{margin:18px 0 6px;font-size:1.05em;opacity:.85}
+.ob-swstate{display:flex;gap:10px;align-items:center;flex-wrap:wrap}.ob-swstate .ob-b{flex:0 0 auto;padding:3px 10px}
 .ob-tabs{display:flex;gap:2px;border-bottom:1px solid color-mix(in srgb,currentColor 20%,transparent);margin:4px 0 16px}
 .ob-tabs a{padding:10px 16px;text-decoration:none;color:inherit;opacity:.7;border-bottom:3px solid transparent;margin-bottom:-1px}
 .ob-tabs a.on{opacity:1;font-weight:600;border-bottom-color:#f0883e}
@@ -152,7 +154,7 @@ a.ob-row:hover{background:color-mix(in srgb,currentColor 5%,transparent)}
   <header><h3><?=opb_h($g)?></h3><span><?=$bad ? "$bad need a look" : 'all good'?></span></header>
   <?php foreach ($rows as $r): $tag = $r['id'] !== '' && isset($histJobs[$r['id']]) ? 'a' : 'div'; ?>
   <<?=$tag?> class="ob-row"<?=$tag === 'a' ? ' href="#history:' . $r['id'] . '" data-go="history:' . $r['id'] . '" title="Open its history"' : ''?>>
-    <span class="ob-b s-<?=$r['state']?>"><?=$label[$r['state']] ?? strtoupper($r['state'])?></span>
+    <span class="ob-b s-<?=$r['state']?>"><?=opb_h($r['badge'] ?? ($label[$r['state']] ?? strtoupper($r['state'])))?></span>
     <div class="n"><b><?=opb_h($r['name'])?></b><span><?=opb_h($r['summary'])?></span></div>
     <div class="w"><?=opb_h(opb_when($r['last']))?><?=$r['dur'] !== null && $r['state'] !== 'running' ? ' &middot; ' . opb_h(opb_dur($r['dur'])) : ''?><span><?=opb_h(opb_sched_text($r['schedule']))?></span></div>
     <?php if ($r['spark'] !== ''): ?><svg width="110" height="28" viewBox="0 0 110 28" role="img" aria-label="<?=opb_h($r['sparkLabel'])?>"><title><?=opb_h($r['sparkLabel'])?></title><polyline points="<?=$r['spark']?>" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" opacity=".8"/></svg>
@@ -186,8 +188,20 @@ a.ob-row:hover{background:color-mix(in srgb,currentColor 5%,transparent)}
 <?php endif; ?>
 
 <p style="opacity:.75">Run the dry run / check first and read it. GO unlocks for <?=(int)(opb_window() / 60)?> minutes after a finished dry run.</p>
+<?php $jgroups = []; foreach ($jobs as $k => $j) $jgroups[(string)($j['group'] ?? '')][$k] = $j; ?>
+<?php foreach ($jgroups as $gname => $gjobs): ?>
+<?php if ($gname !== ''): ?><h3 class="ob-jgroup"><?=opb_h($gname)?></h3><?php endif; ?>
 <div class="ob-jobs">
-<?php foreach ($jobs as $k => $j): $hasGo = opb_command($k, 'go') !== null; $hasRb = opb_command($k, 'rollback') !== null; ?>
+<?php foreach ($gjobs as $k => $j): if (opb_is_switch($j)): $w = opb_switch_state($k); ?>
+<div class="ob-job" id="ob-<?=$k?>" data-switch="1">
+  <h3><?=opb_h($j['label'] ?? $k)?></h3><p><?=opb_h($j['desc'] ?? '')?></p>
+  <p class="ob-swstate"><span class="ob-b s-<?=opb_h($w['level'])?>"><?=opb_h($w['badge'])?></span> <span class="ob-swsum"><?=opb_h($w['summary'])?></span></p>
+  <input type="button" class="ob-on" value="<?=opb_h($j['on_label'] ?? 'Turn ON')?>" <?=$w['can_on'] ? '' : 'disabled'?> onclick="obSwitch('<?=$k?>','on')">
+  <input type="button" class="ob-off" value="<?=opb_h($j['off_label'] ?? 'Turn OFF')?>" <?=$w['can_off'] ? '' : 'disabled'?> onclick="obSwitch('<?=$k?>','off')">
+  <span class="ob-msg"></span>
+  <pre></pre>
+</div>
+<?php continue; endif; $hasGo = opb_command($k, 'go') !== null; $hasRb = opb_command($k, 'rollback') !== null; ?>
 <div class="ob-job" id="ob-<?=$k?>">
   <h3><?=opb_h($j['label'] ?? $k)?></h3><p><?=opb_h($j['desc'] ?? '')?></p>
   <input type="button" value="<?=$hasGo ? 'Dry run / check' : 'Check'?>" onclick="obRun('<?=$k?>','dry')">
@@ -198,6 +212,7 @@ a.ob-row:hover{background:color-mix(in srgb,currentColor 5%,transparent)}
 </div>
 <?php endforeach; ?>
 </div>
+<?php endforeach; ?>
 </section>
 
 <?php if ($st): ?>
@@ -251,8 +266,24 @@ function obWatch(job, mode){
 }
 function obButtons(job, s){
   const box = document.getElementById('ob-'+job);
+  if (s.switch) {   // switch job: show the state read on the server, enable the button that changes it
+    const w = s.switch, b = box.querySelector('.ob-swstate .ob-b'), busy = !!(s.modes.on.running || s.modes.off.running);
+    b.className = 'ob-b s-' + w.level; b.textContent = w.badge;
+    box.querySelector('.ob-swsum').textContent = w.summary;
+    box.querySelector('.ob-on').disabled = busy || !w.can_on; box.querySelector('.ob-off').disabled = busy || !w.can_off;
+    return;
+  }
   const go = box.querySelector('.ob-go'), rb = box.querySelector('.ob-rb');
   if (go) go.disabled = !s.go_ready; if (rb) rb.disabled = !s.go_ready;
+}
+// Switch jobs run their ON or OFF User Scripts entry (no dry run), then show the new state.
+async function obSwitch(job, mode){
+  const box = document.getElementById('ob-'+job), msg = box.querySelector('.ob-msg');
+  if (!confirm('Turn "' + box.querySelector('h3').textContent + '" ' + mode.toUpperCase() + '?')) return;
+  box.querySelector('.ob-on').disabled = true; box.querySelector('.ob-off').disabled = true;
+  const j = await obPost({action:'run', job, mode}); msg.textContent = j.msg;
+  if (j.ok) obWatch(job, mode);
+  else { const s = await obPost({action:'status', job}); if (s.ok) obButtons(job, s); }
 }
 // Tabs: Status (first), Jobs, History. The address keeps the tab (#jobs, #history:<job>).
 function obTab(name){
@@ -303,7 +334,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   for (const job of <?=json_encode(array_keys($jobs))?>) {
     const s = await obPost({action:'status', job}); if (!s.ok) continue;
     obButtons(job, s);
-    for (const m of ['dry','go','rollback']) if (s.modes[m].running) obWatch(job, m);
+    for (const m of ['dry','go','rollback','on','off']) if (s.modes[m].running) obWatch(job, m);
   }
 });
 </script>

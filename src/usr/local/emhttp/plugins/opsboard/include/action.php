@@ -1,6 +1,7 @@
 <?php
 // Opsboard actions (POST from the page; Unraid checks the csrf_token before this runs).
-// Only jobs and modes listed in the settings can be started. A GO or Roll back needs a finished dry
+// Only jobs and modes listed in the settings can be started. Switch jobs only turn on/off (no dry run).
+// A GO or Roll back needs a finished dry
 // run of the same job within go_window_minutes, checked here on the server, not just in the browser.
 require_once __DIR__ . '/lib.php';
 header('Content-Type: application/json');
@@ -26,7 +27,9 @@ switch ($a) {
         if ($m = opb_any_running($job)) out(false, "already running ($m)");
         $cmd = opb_command($job, $mode);
         if ($cmd === null) out(false, 'not available on this server');
-        if ($mode !== 'dry') {
+        $sw = opb_is_switch(opb_jobs()[$job]);
+        if ($sw !== in_array($mode, ['on', 'off'], true)) out(false, 'unknown job');   // switches only turn on/off
+        if (!$sw && $mode !== 'dry') {
             $age = opb_dry_age($job);
             if ($age === null || $age > opb_window()) out(false, 'run the dry run / check first (needed shortly before GO)');
             @unlink(opb_paths($job, 'dry')['done']);   // each GO uses up its dry run
@@ -42,7 +45,8 @@ switch ($a) {
             $r[$m] = ['running' => opb_running($job, $m), 'finished' => is_file($p['done']) ? (int)file_get_contents($p['done']) : null, 'log' => opb_tail($p['log'])];
         }
         $age = opb_dry_age($job);
-        out(true, '', ['modes' => $r, 'go_ready' => $age !== null && $age <= opb_window() && !opb_any_running($job)]);
+        $extra = opb_is_switch(opb_jobs()[$job]) ? ['switch' => opb_switch_state($job)] : [];
+        out(true, '', ['modes' => $r, 'go_ready' => $age !== null && $age <= opb_window() && !opb_any_running($job)] + $extra);
     }
     case 'history': {   // History tab: the last runs of one job from its .hist file (read only)
         if (!opb_status_cfg()) out(false, 'no status settings');

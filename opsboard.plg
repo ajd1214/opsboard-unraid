@@ -2,13 +2,13 @@
 <!DOCTYPE PLUGIN [
 <!ENTITY name      "opsboard">
 <!ENTITY author    "ajd1214">
-<!ENTITY version   "2026.12.06">
+<!ENTITY version   "2026.12.07">
 <!ENTITY launch    "Utilities/Opsboard">
 <!ENTITY gitURL    "https://raw.githubusercontent.com/ajd1214/opsboard-unraid/main">
 <!ENTITY pluginURL "&gitURL;/opsboard.plg">
 <!ENTITY plgPATH   "/boot/config/plugins/&name;">
 <!ENTITY emhttp    "/usr/local/emhttp/plugins/&name;">
-<!ENTITY pkgSHA    "5db34f95bd0231f15e3478be6d8ec708bfb0ea5519c136f512cf7ac04e2cc72d">
+<!ENTITY pkgSHA    "a7619f19bba3b7343e21c187b97e150e3a8bd6aa691c1924c0666d6eb299ffdb">
 ]>
 <PLUGIN name="&name;"
         author="&author;"
@@ -19,6 +19,10 @@
         min="6.12.0">
 
 <CHANGES>
+###2026.12.07
+- Switch jobs ("kind": "switch"): Turn ON / Turn OFF buttons that run two entries, with the state read from files (also a Status row).
+- Jobs tab: optional job groups with headings.
+
 ###2026.12.06
 - Tabs, job rows and Refresh now always stay on the same page (Unraid opened them as a new page).
 
