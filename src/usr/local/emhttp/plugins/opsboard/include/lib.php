@@ -338,3 +338,34 @@ function opb_switch_state($key) {
     return ['state' => $on ? 'on' : 'off', 'badge' => $on ? 'ON' : 'OFF', 'level' => $level,
             'summary' => implode(' · ', $parts), 'can_on' => !$on, 'can_off' => $on];
 }
+
+// ---- App tabs: another machine's web screen shown inside Opsboard ----
+// "apps": [{"key": "unearth", "label": "Unearth", "url": "http://host:port/"}] or, instead of "url",
+// "link_file": a JSON file {"url": ..., "probe": ..., "at": ...} that the app itself keeps up to date
+// (so an address or access key never has to be typed into the settings).
+function opb_apps() {
+    $out = [];
+    foreach ((array)(opb_cfg()['apps'] ?? []) as $a) {
+        $key = (string)($a['key'] ?? '');
+        if (!preg_match('/^[a-z0-9_]{1,40}$/', $key) || isset($out[$key])) continue;
+        $url = (string)($a['url'] ?? ''); $probe = (string)($a['probe'] ?? ''); $at = null;
+        if (!$url && !empty($a['link_file'])) {
+            $j = opb_json((string)$a['link_file']);
+            $url = (string)($j['url'] ?? ''); $probe = (string)($j['probe'] ?? ''); $at = $j['at'] ?? null;
+        }
+        if (!preg_match('#^https?://[^\s"\'<>]+$#i', $url)) $url = '';
+        $out[$key] = ['key' => $key, 'label' => (string)($a['label'] ?? $key), 'desc' => (string)($a['desc'] ?? ''),
+                      'url' => $url, 'probe' => $probe ?: $url, 'at' => is_numeric($at) ? (int)$at : null];
+    }
+    return $out;
+}
+// Is the app answering? A quick connect to its host and port (1.5 s), nothing more.
+function opb_app_up($probe) {
+    $p = parse_url($probe);
+    if (empty($p['host'])) return false;
+    $port = $p['port'] ?? (($p['scheme'] ?? 'http') === 'https' ? 443 : 80);
+    $fp = @fsockopen($p['host'], (int)$port, $errno, $errstr, 1.5);
+    if (!$fp) return false;
+    fclose($fp);
+    return true;
+}

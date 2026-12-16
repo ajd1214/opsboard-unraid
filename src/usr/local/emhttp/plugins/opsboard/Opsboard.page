@@ -25,6 +25,8 @@ $counts = opb_status_counts($groups);
 $fills = $st ? opb_fills() : [];
 $histJobs = [];
 if ($st) foreach (opb_catalog() as $j) if (opb_valid_id($j['id'] ?? '') && is_file(opb_sdir() . '/' . $j['id'] . '.hist')) $histJobs[$j['id']] = $j['name'] ?? $j['id'];
+$apps = opb_apps();
+$tabs = $st || $apps;   // a tab bar when there is more than the Jobs list
 $label = ['ok' => 'OK', 'warn' => 'WARN', 'fail' => 'FAILED', 'skip' => 'SKIPPED', 'missed' => 'MISSED', 'running' => 'RUNNING',
           'stopped' => 'STOPPED', 'waiting' => 'NO DATA', 'off' => 'OFF'];
 ?>
@@ -88,6 +90,9 @@ a.ob-row:hover{background:color-mix(in srgb,currentColor 5%,transparent)}
 .ob-hist td,.ob-hist th{padding:6px 10px;border-bottom:1px solid color-mix(in srgb,currentColor 10%,transparent);text-align:left;vertical-align:top}
 .ob-hist .r{text-align:right;white-space:nowrap}
 .ob-hist .ob-b{width:78px}
+.ob-apphead{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;margin:0 0 10px}
+.ob-apphead .ob-appopen{margin-left:auto}
+.ob-appframe{width:100%;height:calc(100vh - 260px);min-height:600px;border:1px solid color-mix(in srgb,currentColor 20%,transparent);border-radius:6px;background:#fff}
 </style>
 
 <h2 style="margin:6px 0 4px"><?=opb_h(opb_title())?></h2>
@@ -95,11 +100,12 @@ a.ob-row:hover{background:color-mix(in srgb,currentColor 5%,transparent)}
 <p>No settings yet. Opsboard reads its jobs from <code><?=opb_h(OB_CFG)?></code>; see the README for the format.</p>
 <?php else: ?>
 
-<?php if ($st): ?>
+<?php if ($tabs): ?>
 <nav class="ob-tabs" aria-label="Opsboard tabs">
-  <a href="#status" data-tab="status">Status</a>
+  <?php if ($st): ?><a href="#status" data-tab="status">Status</a><?php endif; ?>
   <a href="#jobs" data-tab="jobs">Jobs</a>
-  <a href="#history" data-tab="history">History</a>
+  <?php if ($st): ?><a href="#history" data-tab="history">History</a><?php endif; ?>
+  <?php foreach ($apps as $a): ?><a href="#app-<?=opb_h($a['key'])?>" data-tab="app-<?=opb_h($a['key'])?>"><?=opb_h($a['label'])?></a><?php endforeach; ?>
   <span style="margin-left:auto;align-self:center;opacity:.65;font-size:.85em">Read <?=date('H:i:s')?> &middot; <a href="#status" data-reload="1" style="color:inherit">Refresh</a></span>
 </nav>
 <?php endif; ?>
@@ -228,6 +234,23 @@ a.ob-row:hover{background:color-mix(in srgb,currentColor 5%,transparent)}
 <?php endif; ?>
 </section>
 <?php endif; ?>
+<?php foreach ($apps as $a): $up = $a['url'] && opb_app_up($a['probe']); ?>
+<section class="ob-tab" id="ob-tab-app-<?=opb_h($a['key'])?>">
+<div class="ob-apphead">
+  <span class="ob-b <?=$up ? 's-ok' : 's-fail'?>"><?=$up ? 'ONLINE' : 'OFFLINE'?></span>
+  <span><?=opb_h($a['desc'] ?: $a['label'])?><?=$a['at'] ? ' &middot; link updated ' . opb_h(opb_when($a['at'])) : ''?></span>
+  <?php if ($a['url']): ?><a class="ob-appopen" href="<?=opb_h($a['url'])?>" target="_blank" rel="noopener">Open in a new tab &#8599;</a><?php endif; ?>
+</div>
+<?php if (!$a['url']): ?>
+<p>No address for <?=opb_h($a['label'])?> yet<?=$a['at'] === null ? ": its link file hasn't been written yet (is it running?)" : ''?>.</p>
+<?php elseif (!$up): ?>
+<p><?=opb_h($a['label'])?> isn't answering. The machine may be off or asleep, or the app stopped. <a href="#app-<?=opb_h($a['key'])?>" data-reload="1">Try again</a></p>
+<?php else: ?>
+<iframe class="ob-appframe" data-src="<?=opb_h($a['url'])?>" title="<?=opb_h($a['label'])?>"></iframe>
+<p class="ob-note">Blank? If this Unraid page is open over https, the browser won't show an http app inside it: use <b>Open in a new tab</b>.</p>
+<?php endif; ?>
+</section>
+<?php endforeach; ?>
 <?php endif; ?>
 
 <script>
@@ -289,10 +312,13 @@ async function obSwitch(job, mode){
 function obTab(name){
   const tabs = document.querySelectorAll('.ob-tabs a[data-tab]');
   if (!tabs.length) { const j = document.getElementById('ob-tab-jobs'); if (j) j.classList.add('on'); return; }
-  const [t, arg] = (name || 'status').split(':');
-  const want = document.getElementById('ob-tab-' + t) ? t : 'status';
+  const first = document.getElementById('ob-tab-status') ? 'status' : 'jobs';
+  const [t, arg] = (name || first).split(':');
+  const want = document.getElementById('ob-tab-' + t) ? t : first;
   tabs.forEach(a => a.classList.toggle('on', a.dataset.tab === want));
   document.querySelectorAll('.ob-tab').forEach(s => s.classList.toggle('on', s.id === 'ob-tab-' + want));
+  const fr = document.querySelector('#ob-tab-' + want + ' iframe[data-src]');   // an app loads only when its tab opens
+  if (fr && !fr.src) fr.src = fr.dataset.src;
   if (want === 'history') { const sel = document.getElementById('ob-hjob'); if (sel) { if (arg && [...sel.options].some(o => o.value === arg)) sel.value = arg; obHistory(sel.value); } }
 }
 window.addEventListener('hashchange', () => obTab(location.hash.slice(1)));

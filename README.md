@@ -55,6 +55,12 @@ the buttons always match the scripts they run. Without the file the page says so
   (`/boot/config/plugins/user.scripts/scripts/<folder>/script`); `cmd:<command>` runs a fixed command.
   A job without `go` is check-only.
 - `<mode>_if_file`: that mode only exists when the file does (for jobs that depend on another plugin).
+- `apps` (optional): each becomes a tab showing that web screen, loaded only when you open the tab:
+  `{"key": "unearth", "label": "Unearth", "desc": "Recovery bench", "url": "http://192.168.1.61:8765/"}`, or instead of
+  `url` a `link_file`: JSON the app writes itself (`{"url": ..., "probe": ..., "at": <unix time>}`), so a changing
+  address or access key never goes into these settings. The tab shows ONLINE / OFFLINE (a quick connect to the
+  app's host and port) and an **Open in a new tab** link. A browser won't show an http app inside an https page:
+  if Unraid is open over https, use the link.
 - `check.result_file`: JSON your check script writes:
   `{"result": "short summary", "at": "<ISO time>", "checks": [{"item": 1, "name": "...", "status": "PASS", "detail": "..."}]}`.
   The banner colour comes from the statuses: any FAIL is red, any WARN is amber, otherwise green.
